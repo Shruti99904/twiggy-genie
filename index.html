@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Twiggy Genie</title>
+<style>
+:root{--bg:#fbf7f2;--card:#fff;--ink:#231b15;--mute:#7a6c60;--line:#eadfd3;--accent:#d9480f}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;justify-content:space-between;padding:12px 18px;border-bottom:1px solid var(--line)}
+b.logo{color:var(--accent);font-size:18px}
+main{display:grid;grid-template-columns:1fr 320px;gap:16px;max-width:1100px;margin:auto;padding:16px}
+@media(max-width:760px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+#log{height:62vh;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.msg{padding:9px 12px;border-radius:12px;max-width:85%;white-space:pre-wrap}
+.me{align-self:flex-end;background:var(--accent);color:#fff}.bot{background:#f4ede5}
+details{font-size:12px;color:var(--mute);max-width:100%}pre{white-space:pre-wrap;word-break:break-word;margin:4px 0}
+input,select,button{font:inherit;padding:9px;border-radius:8px;border:1px solid var(--line);background:#fff}
+button{background:var(--accent);color:#fff;border:0;cursor:pointer}button.alt{background:#f4ede5;color:var(--ink)}
+.row{display:flex;gap:8px;margin-top:10px}.row input{flex:1;min-width:0}
+#auth{max-width:380px;margin:30px auto;display:flex;flex-direction:column;gap:8px}.hide{display:none!important}
+.line{display:flex;justify-content:space-between;gap:8px;margin:4px 0}small{color:var(--mute)}
+</style></head><body>
+<header><b class="logo">Twiggy Genie</b><span><small id="who"></small> <button class="alt hide" id="out">Sign out</button></span></header>
+<form id="auth" class="card">
+  <input id="email" type="email" placeholder="Email" value="veg@demo.twiggy" required>
+  <input id="password" type="password" placeholder="Password (8+ characters)" value="demo-pass-123" required>
+  <button name="go" value="login">Log in</button>
+  <small>New here? Fill in your profile, then sign up.</small>
+  <input id="address" placeholder="Delivery address">
+  <select id="city"></select>
+  <select id="diet"><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option></select>
+  <input id="allergens" placeholder="Allergens, comma separated">
+  <input id="budget" type="number" min="1" value="500">
+  <button class="alt" name="go" value="signup">Sign up</button>
+  <small id="err" role="alert"></small>
+</form>
+<main id="app" class="hide">
+  <section class="card">
+    <div id="log" aria-live="polite"></div>
+    <form id="chat" class="row">
+      <input id="text" placeholder="Something spicy under ₹300 in 45 minutes, no peanuts" autocomplete="off">
+      <button type="button" class="alt" id="mic" title="Speak">🎤</button><button>Send</button>
+    </form>
+    <label><small><input type="checkbox" id="speak"> Read replies aloud</small></label>
+  </section>
+  <aside><div class="card"><b>Cart</b><div id="cart"></div></div><br><div class="card"><b>Latest order</b><div id="order"><small>None yet</small></div></div></aside>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let token=null; try{token=sessionStorage.getItem('t')}catch{}
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+async function api(path,opts={}){
+  const r=await fetch(path,{...opts,headers:{'Content-Type':'application/json',...(token&&{Authorization:'Bearer '+token})}});
+  if(!r.ok){const d=await r.json().catch(()=>({}));if(r.status===401&&token)signOut();throw new Error(d.error||r.statusText)}
+  return r;
+}
+const json=async(p,o)=>(await api(p,o)).json();
+async function events(response,handle){
+  const reader=response.body.getReader(),dec=new TextDecoder();let buf='';
+  for(;;){const{value,done}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});
+    let i;while((i=buf.indexOf('\n\n'))>=0){handle(JSON.parse(buf.slice(6,i)));buf=buf.slice(i+2)}}
+}
+function say(text,who){const m=el('div',text,'msg '+who);$('log').append(m);$('log').scrollTop=1e9}
+async function refresh(){
+  const c=await json('/api/cart'),box=$('cart');box.replaceChildren();
+  if(!c.items.length)box.append(el('small','Empty'));
+  else{box.append(el('small',c.restaurant_name));
+    for(const i of c.items){const l=el('div',null,'line');l.append(el('span',i.qty+' × '+i.name),el('span','₹'+i.line_total));box.append(l)}
+    const t=el('div',null,'line');t.append(el('b','Total'),el('b','₹'+c.total));box.append(t,el('small','About '+c.eta_min+' min'))}
+}
+let tracking=null;
+async function track(id){
+  if(tracking===id)return;tracking=id;
+  events(await api('/api/orders/'+id+'/stream'),e=>{$('order').textContent=id+': '+e.status;say('Order update: '+e.status.replaceAll('_',' '),'bot')});
+}
+async function send(message){
+  say(message,'me');
+  try{await events(await api('/api/chat',{method:'POST',body:JSON.stringify({message})}),e=>{
+      if(e.type==='tool'){const d=el('details');d.append(el('summary',(e.ok?'✓ ':'✕ ')+e.name),el('pre',JSON.stringify({args:e.args,result:e.result},null,1)));$('log').append(d);
+        if(e.name==='place_order'&&e.ok)track(e.result.order_id);refresh()}
+      else{say(e.text,'bot');if($('speak').checked&&window.speechSynthesis)speechSynthesis.speak(new SpeechSynthesisUtterance(e.text))}
+    });
+  }catch(err){say(err.message,'bot')}
+  refresh();
+}
+function signOut(){token=null;try{sessionStorage.removeItem('t')}catch{}location.reload()}
+async function start(){
+  const p=await json('/api/profile');$('auth').classList.add('hide');$('app').classList.remove('hide');$('out').classList.remove('hide');
+  $('who').textContent=`${p.city} · ${p.diet} · no ${p.allergens.join(', ')||'allergens listed'} · ₹${p.budget}`;
+  const h=await json('/api/health');if(h.agent_mode==='rules')say('Basic mode: no language model is configured, so I only understand simple requests.','bot');
+  say('What would you like to eat?','bot');refresh();
+}
+$('auth').onsubmit=async e=>{e.preventDefault();$('err').textContent='';
+  const data={email:$('email').value,password:$('password').value,address:$('address').value,city:$('city').value,diet:$('diet').value,
+    allergens:$('allergens').value.split(',').map(s=>s.trim()).filter(Boolean),budget:+$('budget').value};
+  try{token=(await json('/api/'+e.submitter.value,{method:'POST',body:JSON.stringify(data)})).token;try{sessionStorage.setItem('t',token)}catch{}await start()}
+  catch(err){$('err').textContent=err.message}};
+$('chat').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(t){$('text').value='';send(t)}};
+$('out').onclick=signOut;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(!SR)$('mic').classList.add('hide');
+$('mic').onclick=()=>{const r=new SR();r.lang='en-IN';r.onresult=e=>{$('text').value=e.results[0][0].transcript;$('chat').requestSubmit()};r.start()};
+json('/api/cities').then(d=>d.cities.forEach(c=>$('city').append(el('option',c))));
+if(token)start().catch(()=>{});
+</script></body></html>
