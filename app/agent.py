@@ -93,20 +93,25 @@ class LLM:
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
 
     async def chat(self, messages, tools) -> dict:
-        async with httpx2.AsyncClient(timeout=60) as http:
-    for attempt in range(3):
-        r = await http.post(
-            f"{self.base}/chat/completions",
-            headers={"Authorization": f"Bearer {self.key}"},
-            json={
-                "model": self.model,
-                "messages": messages,
-                "tools": tools,
-                "temperature": 0
-            }
-        )
+       async with httpx2.AsyncClient(timeout=60) as http:
+            for attempt in range(3):
+                r = await http.post(
+                    f"{self.base}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.key}"},
+                    json={
+                        "model": self.model,
+                        "messages": messages,
+                        "tools": tools,
+                        "temperature": 0
+                    }
+                )
 
-        retryable = {408, 429, 500, 502, 503, 504}
+                retryable = {408, 429, 500, 502, 503, 504}
+
+                if r.status_code not in retryable or attempt == 2:
+                    break
+
+                await asyncio.sleep(2 ** attempt)
 
         if r.status_code not in retryable or attempt == 2:
             break
