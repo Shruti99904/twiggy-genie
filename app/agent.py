@@ -94,12 +94,27 @@ class LLM:
 
     async def chat(self, messages, tools) -> dict:
         async with httpx2.AsyncClient(timeout=60) as http:
-            for attempt in range(3):
-                r = await http.post(f"{self.base}/chat/completions", headers={"Authorization": f"Bearer {self.key}"},
-                                    json={"model": self.model, "messages": messages, "tools": tools, "temperature": 0})
-                if r.status_code != 429:
-                    break
-                await asyncio.sleep(5 * (attempt + 1))  # free tiers rate-limit in short bursts
+    for attempt in range(3):
+        r = await http.post(
+            f"{self.base}/chat/completions",
+            headers={"Authorization": f"Bearer {self.key}"},
+            json={
+                "model": self.model,
+                "messages": messages,
+                "tools": tools,
+                "temperature": 0
+            }
+        )
+
+        retryable = {408, 429, 500, 502, 503, 504}
+
+        if r.status_code not in retryable or attempt == 2:
+            break
+
+        if r.status_code == 429:
+            await asyncio.sleep(5 * (attempt + 1))
+        else:
+            await asyncio.sleep(2 ** attempt)
         if r.status_code != 200:
             raise RuntimeError(f"model provider returned HTTP {r.status_code}")
         data = r.json()
